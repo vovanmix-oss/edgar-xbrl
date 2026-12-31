@@ -1,0 +1,57 @@
+{
+  "name": "edgar-xbrl",
+  "version": "0.1.0",
+  "description": "Zero-dependency TypeScript SEC EDGAR client, point-in-time restatement-safe US-GAAP/IFRS XBRL financial statement normalizer (with Q4 & TTM derivation), Inline XBRL extractor, Form 4 insider XML parser, and 13F-HR institutional holdings parser.",
+  "license": "MIT",
+  "author": "vovanmix",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vovanmix-oss/edgar-xbrl.git"
+  },
+  "homepage": "https://github.com/vovanmix-oss/edgar-xbrl#readme",
+  "bugs": {
+    "url": "https://github.com/vovanmix-oss/edgar-xbrl/issues"
+  },
+  "keywords": [
+    "sec",
+    "edgar",
+    "xbrl",
+    "ixbrl",
+    "10-k",
+    "10-q",
+    "form-4",
+    "13f",
+    "finance",
+    "quant",
+    "us-gaap",
+    "typescript"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2"
+  }
+}

@@ -59,7 +59,7 @@ interface ConceptRule {
 const CONCEPT_WATERFALL: Record<Exclude<CanonicalMetric, 'freeCashFlow'>, ConceptRule> = {
   revenue: {
     kind: 'duration',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: [
       'RevenueFromContractWithCustomerExcludingAssessedTax',
       'RevenueFromContractWithCustomerIncludingAssessedTax',
@@ -72,27 +72,27 @@ const CONCEPT_WATERFALL: Record<Exclude<CanonicalMetric, 'freeCashFlow'>, Concep
   },
   costOfRevenue: {
     kind: 'duration',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: ['CostOfGoodsAndServicesSold', 'CostOfRevenue', 'CostOfSales'],
   },
   grossProfit: {
     kind: 'duration',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: ['GrossProfit'],
   },
   researchAndDevelopment: {
     kind: 'duration',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: ['ResearchAndDevelopmentExpense', 'ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost'],
   },
   operatingIncome: {
     kind: 'duration',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: ['OperatingIncomeLoss', 'ProfitLossFromOperatingActivities'],
   },
   netIncome: {
     kind: 'duration',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: ['NetIncomeLoss', 'ProfitLossAttributableToOwnersOfParent', 'ProfitLoss'],
   },
   epsDiluted: {
@@ -102,17 +102,17 @@ const CONCEPT_WATERFALL: Record<Exclude<CanonicalMetric, 'freeCashFlow'>, Concep
   },
   totalAssets: {
     kind: 'instant',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: ['Assets'],
   },
   currentAssets: {
     kind: 'instant',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: ['AssetsCurrent'],
   },
   cashAndEquivalents: {
     kind: 'instant',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: [
       'CashAndCashEquivalentsAtCarryingValue',
       'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents',
@@ -121,22 +121,22 @@ const CONCEPT_WATERFALL: Record<Exclude<CanonicalMetric, 'freeCashFlow'>, Concep
   },
   totalLiabilities: {
     kind: 'instant',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: ['Liabilities'],
   },
   currentLiabilities: {
     kind: 'instant',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: ['LiabilitiesCurrent'],
   },
   longTermDebt: {
     kind: 'instant',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: ['LongTermDebtNoncurrent', 'LongTermDebt', 'LongTermDebtAndCapitalLeaseObligations'],
   },
   stockholdersEquity: {
     kind: 'instant',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: [
       'StockholdersEquity',
       'StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest',
@@ -145,12 +145,12 @@ const CONCEPT_WATERFALL: Record<Exclude<CanonicalMetric, 'freeCashFlow'>, Concep
   },
   operatingCashFlow: {
     kind: 'duration',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: ['NetCashProvidedByUsedInOperatingActivities', 'CashFlowsFromUsedInOperatingActivities'],
   },
   capex: {
     kind: 'duration',
-    units: ['USD'],
+    units: ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'],
     tags: [
       'PaymentsToAcquirePropertyPlantAndEquipment',
       'PaymentsToAcquireProductiveAssets',
@@ -294,7 +294,7 @@ export function normalizeCompanyFacts(
     }
 
     for (const [end, entry] of bestAnnual) {
-      const fy = entry.item.fy ?? Number(end.slice(0, 4));
+      const fy = Number(end.slice(0, 4));
       const p = getOrCreatePeriod(annualByEnd, end, 'FY', fy, entry.filed);
       p.metrics[metricName] = entry.item.val;
       if (rule.kind === 'duration' && fy) {
@@ -309,8 +309,20 @@ export function normalizeCompanyFacts(
       }
     }
 
+    const annualEndByFy = new Map<number, string>();
+    for (const [aEnd] of bestAnnual) {
+      annualEndByFy.set(Number(aEnd.slice(0, 4)), aEnd);
+    }
+    const resolveQuarterFy = (qEnd: string): number => {
+      for (const [candFy, aEnd] of annualEndByFy) {
+        const diff = daysBetween(qEnd, aEnd);
+        if (diff >= 0 && diff <= 370) return candFy;
+      }
+      return Number(qEnd.slice(0, 4));
+    };
+
     for (const [end, entry] of bestQuarterly) {
-      const fy = entry.item.fy ?? Number(end.slice(0, 4));
+      const fy = resolveQuarterFy(end);
       const p = getOrCreatePeriod(quarterlyByEnd, end, entry.fp, fy, entry.filed);
       p.metrics[metricName] = entry.item.val;
       if (rule.kind === 'duration' && fy) {
@@ -330,7 +342,7 @@ export function normalizeCompanyFacts(
 
   // Synthesize standalone Q4 duration metrics when 10-K only reported full-year FY flows
   const flowMetrics = (Object.entries(CONCEPT_WATERFALL) as [Exclude<CanonicalMetric, 'freeCashFlow'>, ConceptRule][])
-    .filter(([, r]) => r.kind === 'duration' && r.units[0] === 'USD')
+    .filter(([, r]) => r.kind === 'duration' && r.units.includes('USD'))
     .map(([m]) => m);
 
   for (const [fy, tr] of fyFlowTracker) {
@@ -366,8 +378,15 @@ export function normalizeCompanyFacts(
 
   // Compute TTM from latest 4 consecutive quarters (flow sum + latest quarter instant snapshot)
   const ttm: Partial<Record<CanonicalMetric, number>> = {};
-  if (quarterly.length >= 4) {
-    const last4 = quarterly.slice(-4);
+  const last4Candidate = quarterly.slice(-4);
+  const isConsecutive4 =
+    last4Candidate.length === 4 &&
+    [0, 1, 2].every((idx) => {
+      const gap = daysBetween(last4Candidate[idx]!.periodEnd, last4Candidate[idx + 1]!.periodEnd);
+      return gap >= 60 && gap <= 125;
+    });
+  if (isConsecutive4) {
+    const last4 = last4Candidate;
     const latestQ = last4[3]!;
     for (const [m, rule] of Object.entries(CONCEPT_WATERFALL) as [
       Exclude<CanonicalMetric, 'freeCashFlow'>,

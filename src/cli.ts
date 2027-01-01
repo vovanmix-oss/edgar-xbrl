@@ -4,7 +4,8 @@ import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EdgarClient } from './client.js';
-import { normalizeCompanyFacts, type NormalizedFinancialPeriod, type RawSecCompanyFacts } from './xbrl-facts.js';
+import { normalizeCompanyFacts, renderPeriodsTable, type NormalizedFinancialPeriod, type RawSecCompanyFacts } from './xbrl-facts.js';
+export { renderPeriodsTable };
 
 const HELP = `edgar-xbrl — Zero-dependency SEC EDGAR XBRL & Q4/TTM financial statement CLI
 
@@ -22,27 +23,6 @@ function fmtMoney(v: number | undefined): string {
   return v.toFixed(2);
 }
 
-export function renderPeriodsTable(entityName: string, periods: readonly NormalizedFinancialPeriod[]): string {
-  const lines = [
-    `SEC EDGAR XBRL Summary — ${entityName} (${periods.length} period(s))`,
-    'Period       | Form/FP | End Date   | Revenue    | Op Income  | Net Income | Free CF    | EPS Dil',
-    '-------------|---------|------------|------------|------------|------------|------------|--------',
-  ];
-  for (const p of periods) {
-    const tag = `FY${p.fiscalYear ?? '????'} ${p.fiscalPeriod}${p.isDerivedQ4 ? '*' : ' '}`.padEnd(12);
-    const fp = p.fiscalPeriod.padEnd(7);
-    const rev = fmtMoney(p.metrics.revenue).padStart(10);
-    const op = fmtMoney(p.metrics.operatingIncome).padStart(10);
-    const ni = fmtMoney(p.metrics.netIncome).padStart(10);
-    const fcf = fmtMoney(p.metrics.freeCashFlow).padStart(10);
-    const eps = (p.metrics.epsDiluted !== undefined ? p.metrics.epsDiluted.toFixed(2) : '—').padStart(7);
-    lines.push(`${tag} | ${fp} | ${p.periodEnd.padEnd(10)} | ${rev} | ${op} | ${ni} | ${fcf} | ${eps}`);
-  }
-  if (periods.some((p) => p.isDerivedQ4)) {
-    lines.push('* Q4 derived deterministically from FY cumulative 10-K minus Q1..Q3 10-Q flow frames.');
-  }
-  return lines.join('\n') + '\n';
-}
 
 function writeCliError(message: string, asJson: boolean): number {
   if (asJson) {

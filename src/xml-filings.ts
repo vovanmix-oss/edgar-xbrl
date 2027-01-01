@@ -53,12 +53,14 @@ const STRIP_TAGS_RE = /<[^>]+>/g;
 
 function decodeEntities(s: string): string {
   return s
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
+    .replace(/&#160;|&nbsp;/g, ' ')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#160;|&nbsp;/g, ' ');
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
 }
 
 function parseAttributes(attrText: string): Record<string, string> {
@@ -83,7 +85,7 @@ function assertNoEntityBomb(xml: string): void {
  */
 export function extractInlineXbrlFacts(html: string): InlineXbrlFact[] {
   assertNoEntityBomb(html);
-  const re = /<(?:[A-Za-z0-9_]+:)?nonFraction\b([^>]*)>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?nonFraction>/gi;
+  const re = /<(?:[A-Za-z0-9_]+:)?nonFraction\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?nonFraction>)/gi;
   const out: InlineXbrlFact[] = [];
   let m: RegExpExecArray | null;
   while ((m = re.exec(html)) !== null) {
@@ -99,7 +101,7 @@ export function extractInlineXbrlFacts(html: string): InlineXbrlFact[] {
       if (fmt.includes('zero') || rawInner === '-' || rawInner === '—' || rawInner === '–') {
         value = 0;
       } else {
-        let cleaned = rawInner.replace(/[,$\s]/g, '');
+        let cleaned = fmt.includes('commadecimal') ? rawInner.replace(/[.€£¥$\s]/g, '').replace(',', '.') : rawInner.replace(/[,€£¥$\s]/g, '');
         let parenNeg = false;
         if (cleaned.startsWith('(') && cleaned.endsWith(')')) {
           parenNeg = true;

@@ -92,7 +92,8 @@ export function extractInlineXbrlFacts(html: string): InlineXbrlFact[] {
     const attrs = parseAttributes(m[1] ?? '');
     const rawInner = decodeEntities((m[2] ?? '').replace(STRIP_TAGS_RE, '')).trim();
     const isNil = attrs['xsi:nil'] === 'true' || attrs['nil'] === 'true';
-    const scale = attrs.scale ? Number(attrs.scale) : 0;
+    const rawScale = attrs.scale !== undefined ? Number(attrs.scale) : 0;
+    const scale = Number.isFinite(rawScale) ? rawScale : 0;
     const signNeg = attrs.sign === '-';
     const fmt = (attrs.format ?? '').toLowerCase();
 
@@ -156,6 +157,13 @@ function parseBoolFlag(s: string): boolean {
   return v === '1' || v === 'true' || v === 'y';
 }
 
+function parseNumericText(raw: string): number | null {
+  const cleaned = raw.replace(/[,$\s]/g, '');
+  if (!cleaned) return null;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function parseForm4Xml(xml: string): Form4Report {
   assertNoEntityBomb(xml);
   const issuerBlock = getAllTagBlocks(xml, 'issuer')[0] ?? '';
@@ -168,18 +176,18 @@ export function parseForm4Xml(xml: string): Form4Report {
     ['derivativeTransaction', true],
   ] as const) {
     for (const blk of getAllTagBlocks(xml, tag)) {
-      const sharesNum = Number(getTagText(blk, 'transactionShares'));
-      const priceText = getTagText(blk, 'transactionPricePerShare');
-      const postText = getTagText(blk, 'sharesOwnedFollowingTransaction');
+      const sharesNum = parseNumericText(getTagText(blk, 'transactionShares'));
+      const priceNum = parseNumericText(getTagText(blk, 'transactionPricePerShare'));
+      const postNum = parseNumericText(getTagText(blk, 'sharesOwnedFollowingTransaction'));
       const adRaw = getTagText(blk, 'transactionAcquiredDisposedCode').toUpperCase();
       transactions.push({
         securityTitle: getTagText(blk, 'securityTitle'),
         transactionDate: getTagText(blk, 'transactionDate'),
         transactionCode: getTagText(blk, 'transactionCode').toUpperCase(),
         acquiredDisposed: adRaw === 'A' || adRaw === 'D' ? adRaw : '',
-        shares: Number.isFinite(sharesNum) ? sharesNum : 0,
-        pricePerShare: priceText && Number.isFinite(Number(priceText)) ? Number(priceText) : null,
-        sharesOwnedFollowing: postText && Number.isFinite(Number(postText)) ? Number(postText) : null,
+        shares: sharesNum ?? 0,
+        pricePerShare: priceNum,
+        sharesOwnedFollowing: postNum,
         directOrIndirect: getTagText(blk, 'directOrIndirectOwnership') || 'D',
         isDerivative: isDeriv,
       });
@@ -222,14 +230,14 @@ export function parse13FInfoTableXml(
       nameOfIssuer: getTagText(blk, 'nameOfIssuer'),
       titleOfClass: getTagText(blk, 'titleOfClass'),
       cusip: getTagText(blk, 'cusip').toUpperCase(),
-      valueUsd: (Number(getTagText(blk, 'value')) || 0) * mult,
-      sharesOrPrincipal: Number(getTagText(shrsBlk, 'sshPrnamt')) || 0,
+      valueUsd: (parseNumericText(getTagText(blk, 'value')) ?? 0) * mult,
+      sharesOrPrincipal: parseNumericText(getTagText(shrsBlk, 'sshPrnamt')) ?? 0,
       sharesOrPrincipalType: getTagText(shrsBlk, 'sshPrnamtType') || 'SH',
       putCall: pcRaw === 'PUT' || pcRaw === 'CALL' ? pcRaw : null,
       investmentDiscretion: getTagText(blk, 'investmentDiscretion'),
-      votingSole: Number(getTagText(voteBlk, 'Sole')) || 0,
-      votingShared: Number(getTagText(voteBlk, 'Shared')) || 0,
-      votingNone: Number(getTagText(voteBlk, 'None')) || 0,
+      votingSole: parseNumericText(getTagText(voteBlk, 'Sole')) ?? 0,
+      votingShared: parseNumericText(getTagText(voteBlk, 'Shared')) ?? 0,
+      votingNone: parseNumericText(getTagText(voteBlk, 'None')) ?? 0,
     });
   }
   return holdings;

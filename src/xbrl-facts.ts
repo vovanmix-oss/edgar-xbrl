@@ -170,7 +170,7 @@ function daysBetween(startIso: string, endIso: string): number {
   return Math.round((e - s) / 86_400_000);
 }
 
-const ALLOWED_FORMS = new Set(['10-K', '10-K/A', '10-Q', '10-Q/A', '20-F', '20-F/A', '40-F']);
+const ALLOWED_FORMS = new Set(['10-K', '10-K/A', '10-Q', '10-Q/A', '20-F', '20-F/A', '40-F', '40-F/A']);
 
 export interface NormalizeFactsOptions {
   /**
@@ -245,6 +245,7 @@ export function normalizeCompanyFacts(
           if (!items) continue;
           for (const item of items) {
             if (!ALLOWED_FORMS.has(item.form)) continue;
+            if (typeof item.val !== 'number' || !Number.isFinite(item.val)) continue;
             if (asOf && item.filed > asOf) continue;
 
             if (rule.kind === 'duration') {

@@ -1,0 +1,15 @@
+# edgar-xbrl
+
+> Zero-dependency TypeScript SEC EDGAR XBRL facts normalizer, deterministic Q4/TTM derivation engine, and Form 4 / 13F / Inline XBRL XML parser.
+
+## Primary Exports
+- `EdgarClient`, `formatCik`, `validateSecUserAgent`, `TokenBucketLimiter`: SEC Fair Access compliant client (<= 10 req/s, mandatory User-Agent validation).
+- `normalizeCompanyFacts(rawFacts)`: Normalizes `companyfacts.json` (10-K, 10-K/A, 10-Q, 10-Q/A, 20-F, 20-F/A, 40-F, 40-F/A) into annual, quarterly (with derived Q4 = FY - Q1..Q3), and TTM metrics.
+- `extractInlineXbrlFacts(html)`: Parses `<ix:nonFraction>` with `scale`, `sign`, accounting parentheses, and `xsi:nil`.
+- `parseForm4Xml(xml)`: Parses SEC Form 4 insider transactions (non-derivative and derivative).
+- `parse13FInfoTableXml(xml, { valueInThousands })`: Parses SEC Form 13F-HR institutional holdings (default exact USD for post-2023 filings).
+
+## CLI
+- `edgar-xbrl --facts <companyfacts.json> [--periods 6] [--json]`
+- `edgar-xbrl <TICKER|CIK> [--periods 6] [--ua "App contact@domain.com"] [--json]`
+- Exit codes: `0` success, `2` usage/input/network error.

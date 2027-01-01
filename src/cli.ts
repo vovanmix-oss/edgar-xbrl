@@ -44,6 +44,15 @@ export function renderPeriodsTable(entityName: string, periods: readonly Normali
   return lines.join('\n') + '\n';
 }
 
+function writeCliError(message: string, asJson: boolean): number {
+  if (asJson) {
+    process.stderr.write(JSON.stringify({ ok: false, error: message }) + '\n');
+  } else {
+    process.stderr.write(`edgar-xbrl error: ${message}\n`);
+  }
+  return 2;
+}
+
 export async function runCli(argv: readonly string[]): Promise<number> {
   if (argv.length === 0 || argv.includes('-h') || argv.includes('--help')) {
     process.stdout.write(HELP);
@@ -53,27 +62,50 @@ export async function runCli(argv: readonly string[]): Promise<number> {
   let tickerOrCik: string | undefined;
   let factsPath: string | undefined;
   let limit = 6;
-  let asJson = false;
+  let asJson = argv.includes('--json');
   let ua = process.env['SEC_USER_AGENT'] ?? 'edgar-xbrl-cli oss-audit@vovanmix.dev';
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
-    if (a === '--facts') factsPath = argv[++i];
-    else if (a === '--periods') limit = Math.max(1, Number.parseInt(argv[++i] ?? '6', 10) || 6);
-    else if (a === '--ua') ua = argv[++i] ?? ua;
-    else if (a === '--json') asJson = true;
-    else if (!a.startsWith('-')) tickerOrCik = a;
+    if (a === '--facts') {
+      const next = argv[++i];
+      if (!next || next.startsWith('-')) return writeCliError('--facts requires a file path', asJson);
+      factsPath = next;
+    } else if (a === '--periods') {
+      const next = argv[++i];
+      const parsed = next !== undefined ? Number(next) : NaN;
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        return writeCliError('--periods requires a positive integer', asJson);
+      }
+      limit = parsed;
+    } else if (a === '--ua') {
+      const next = argv[++i];
+      if (!next || next.startsWith('-')) return writeCliError('--ua requires a User-Agent string', asJson);
+      ua = next;
+    } else if (a === '--json') {
+      asJson = true;
+    } else if (a.startsWith('-')) {
+      return writeCliError(`unknown option '${a}'`, asJson);
+    } else if (!tickerOrCik) {
+      tickerOrCik = a;
+    } else {
+      return writeCliError(`unexpected positional argument '${a}'`, asJson);
+    }
   }
 
   let rawFacts: RawSecCompanyFacts;
-  if (factsPath) {
-    rawFacts = JSON.parse(await readFile(factsPath, 'utf8')) as RawSecCompanyFacts;
-  } else if (tickerOrCik) {
-    const client = new EdgarClient({ userAgent: ua });
-    rawFacts = (await client.getCompanyFacts(tickerOrCik)) as RawSecCompanyFacts;
-  } else {
-    process.stderr.write('edgar-xbrl error: specify <TICKER|CIK> or --facts <companyfacts.json>\n');
-    return 1;
+  try {
+    if (factsPath) {
+      rawFacts = JSON.parse(await readFile(factsPath, 'utf8')) as RawSecCompanyFacts;
+    } else if (tickerOrCik) {
+      const client = new EdgarClient({ userAgent: ua });
+      rawFacts = (await client.getCompanyFacts(tickerOrCik)) as RawSecCompanyFacts;
+    } else {
+      return writeCliError('specify <TICKER|CIK> or --facts <companyfacts.json>', asJson);
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return writeCliError(msg, asJson);
   }
 
   const normalized = normalizeCompanyFacts(rawFacts);

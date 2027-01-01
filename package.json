@@ -1,6 +1,6 @@
 {
   "name": "edgar-xbrl",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zero-dependency TypeScript SEC EDGAR client, point-in-time restatement-safe US-GAAP/IFRS XBRL financial statement normalizer (with Q4 & TTM derivation), Inline XBRL extractor, Form 4 insider XML parser, and 13F-HR institutional holdings parser.",
   "license": "MIT",
   "author": "vovanmix",
@@ -56,5 +56,8 @@
     "@types/node": "^22.13.10",
     "typescript": "^5.8.2",
     "esbuild": "^0.25.1"
+  },
+  "bin": {
+    "edgar-xbrl": "dist/cli.js"
   }
 }

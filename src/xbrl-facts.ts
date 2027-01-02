@@ -52,16 +52,36 @@ export interface NormalizedFinancialPeriod {
 
 interface ConceptRule {
   kind: 'duration' | 'instant';
-  units: readonly string[];
+  unitKind: 'currency' | 'perShare' | 'shares';
   tags: readonly string[];
 }
 
-const CURRENCY_UNITS = ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'CHF'] as const;
+export const SUPPORTED_CURRENCIES = [
+  'USD',
+  'EUR',
+  'GBP',
+  'JPY',
+  'CAD',
+  'CHF',
+  'CNY',
+  'AUD',
+  'HKD',
+  'KRW',
+  'INR',
+  'SEK',
+  'DKK',
+  'NOK',
+  'SGD',
+  'BRL',
+  'MXN',
+  'TWD',
+  'ILS',
+] as const;
 
 const CONCEPT_WATERFALL: Record<Exclude<CanonicalMetric, 'freeCashFlow'>, ConceptRule> = {
   revenue: {
     kind: 'duration',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: [
       'RevenueFromContractWithCustomerExcludingAssessedTax',
       'RevenueFromContractWithCustomerIncludingAssessedTax',
@@ -74,47 +94,47 @@ const CONCEPT_WATERFALL: Record<Exclude<CanonicalMetric, 'freeCashFlow'>, Concep
   },
   costOfRevenue: {
     kind: 'duration',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: ['CostOfGoodsAndServicesSold', 'CostOfRevenue', 'CostOfSales'],
   },
   grossProfit: {
     kind: 'duration',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: ['GrossProfit'],
   },
   researchAndDevelopment: {
     kind: 'duration',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: ['ResearchAndDevelopmentExpense', 'ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost'],
   },
   operatingIncome: {
     kind: 'duration',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: ['OperatingIncomeLoss', 'ProfitLossFromOperatingActivities'],
   },
   netIncome: {
     kind: 'duration',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: ['NetIncomeLoss', 'ProfitLossAttributableToOwnersOfParent', 'ProfitLoss'],
   },
   epsDiluted: {
     kind: 'duration',
-    units: ['USD/shares', 'EUR/shares', 'GBP/shares', 'CAD/shares'],
+    unitKind: 'perShare',
     tags: ['EarningsPerShareDiluted', 'DilutedEarningsLossPerShare'],
   },
   totalAssets: {
     kind: 'instant',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: ['Assets'],
   },
   currentAssets: {
     kind: 'instant',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: ['AssetsCurrent'],
   },
   cashAndEquivalents: {
     kind: 'instant',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: [
       'CashAndCashEquivalentsAtCarryingValue',
       'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents',
@@ -123,22 +143,22 @@ const CONCEPT_WATERFALL: Record<Exclude<CanonicalMetric, 'freeCashFlow'>, Concep
   },
   totalLiabilities: {
     kind: 'instant',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: ['Liabilities'],
   },
   currentLiabilities: {
     kind: 'instant',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: ['LiabilitiesCurrent'],
   },
   longTermDebt: {
     kind: 'instant',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: ['LongTermDebtNoncurrent', 'LongTermDebt', 'LongTermDebtAndCapitalLeaseObligations'],
   },
   stockholdersEquity: {
     kind: 'instant',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: [
       'StockholdersEquity',
       'StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest',
@@ -147,12 +167,12 @@ const CONCEPT_WATERFALL: Record<Exclude<CanonicalMetric, 'freeCashFlow'>, Concep
   },
   operatingCashFlow: {
     kind: 'duration',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: ['NetCashProvidedByUsedInOperatingActivities', 'CashFlowsFromUsedInOperatingActivities'],
   },
   capex: {
     kind: 'duration',
-    units: CURRENCY_UNITS,
+    unitKind: 'currency',
     tags: [
       'PaymentsToAcquirePropertyPlantAndEquipment',
       'PaymentsToAcquireProductiveAssets',
@@ -161,10 +181,25 @@ const CONCEPT_WATERFALL: Record<Exclude<CanonicalMetric, 'freeCashFlow'>, Concep
   },
   sharesOutstanding: {
     kind: 'instant',
-    units: ['shares'],
+    unitKind: 'shares',
     tags: ['CommonStockSharesOutstanding', 'EntityCommonStockSharesOutstanding'],
   },
 };
+
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function isValidIsoDate(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const m = ISO_DATE_RE.exec(value);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const dt = new Date(0);
+  dt.setUTCFullYear(year, month - 1, day);
+  dt.setUTCHours(0, 0, 0, 0);
+  return dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day;
+}
 
 function daysBetween(startIso: string, endIso: string): number {
   const s = Date.parse(`${startIso}T00:00:00Z`);
@@ -181,6 +216,19 @@ function inferAnnualFiscalYear(endIso: string): number {
   return year;
 }
 
+function round4(n: number): number {
+  const r = Number(n.toFixed(4));
+  return Object.is(r, -0) ? 0 : r;
+}
+
+function maxDate(...dates: string[]): string {
+  let best = dates[0] ?? '';
+  for (let i = 1; i < dates.length; i++) {
+    if (dates[i]! > best) best = dates[i]!;
+  }
+  return best;
+}
+
 const ALLOWED_FORMS = new Set(['10-K', '10-K/A', '10-Q', '10-Q/A', '20-F', '20-F/A', '40-F', '40-F/A']);
 const ANNUAL_FORMS = new Set(['10-K', '10-K/A', '20-F', '20-F/A', '40-F', '40-F/A']);
 
@@ -190,11 +238,20 @@ export interface NormalizeFactsOptions {
    * so backtests never suffer restatement look-ahead bias.
    */
   asOfDate?: string;
+  /**
+   * Optional explicit ISO 4217 reporting currency (e.g. "USD", "EUR", "JPY").
+   * When omitted, the dominant reporting currency across valid monetary facts is pinned automatically
+   * so dual-currency 20-F / 40-F filings never mix currencies across metrics or periods.
+   */
+  currency?: string;
 }
 
 interface CandidateFact {
   priority: number;
+  tag: string;
+  unit: string;
   filed: string;
+  isAmendment: boolean;
   item: RawSecFactItem;
 }
 
@@ -202,26 +259,114 @@ interface QuarterlyCandidateFact extends CandidateFact {
   fp: 'Q1' | 'Q2' | 'Q3' | 'Q4';
 }
 
+/**
+ * Total strict tuple order guaranteeing 100% array-permutation invariance and restatement precedence:
+ * 1. Newer `filed` date wins (ensures later 10-K/A & 10-Q/A restatements always supersede older filings)
+ * 2. Amended form (`/A`) wins on same-day filings
+ * 3. Higher concept priority (`priority` ascending) wins within the same filing
+ * 4. Canonical `frame` presence, higher `accn`, and numeric value break any residual duplicate ties deterministically
+ */
+function isBetterCandidate(next: CandidateFact, prev: CandidateFact | undefined): boolean {
+  if (!prev) return true;
+  if (next.filed !== prev.filed) return next.filed > prev.filed;
+  if (next.isAmendment !== prev.isAmendment) return next.isAmendment;
+  if (next.priority !== prev.priority) return next.priority < prev.priority;
+  const nextAccn = next.item.accn ?? '';
+  const prevAccn = prev.item.accn ?? '';
+  if (nextAccn !== prevAccn) return nextAccn > prevAccn;
+  const nextFrame = Boolean(next.item.frame);
+  const prevFrame = Boolean(prev.item.frame);
+  if (nextFrame !== prevFrame) return nextFrame;
+  return next.item.val > prev.item.val;
+}
+
+function detectDominantCurrency(
+  namespaces: Record<string, { units?: Record<string, RawSecFactItem[]> }>[],
+  asOf?: string,
+): string {
+  const counts = new Map<string, number>();
+  for (const rule of Object.values(CONCEPT_WATERFALL)) {
+    if (rule.unitKind !== 'currency') continue;
+    for (const tag of rule.tags) {
+      for (const ns of namespaces) {
+        const concept = ns[tag];
+        if (!concept || typeof concept !== 'object' || !concept.units || typeof concept.units !== 'object') continue;
+        for (const [unitName, items] of Object.entries(concept.units)) {
+          const upperUnit = unitName.toUpperCase();
+          if (!(SUPPORTED_CURRENCIES as readonly string[]).includes(upperUnit) && !/^[A-Z]{3}$/.test(upperUnit)) {
+            continue;
+          }
+          if (!Array.isArray(items)) continue;
+          for (const item of items) {
+            if (!item || typeof item !== 'object') continue;
+            if (!ALLOWED_FORMS.has(item.form)) continue;
+            if (typeof item.val !== 'number' || !Number.isFinite(item.val)) continue;
+            if (!isValidIsoDate(item.end) || !isValidIsoDate(item.filed)) continue;
+            if (asOf && item.filed > asOf) continue;
+            if (rule.kind === 'duration' && !isValidIsoDate(item.start)) continue;
+            counts.set(upperUnit, (counts.get(upperUnit) ?? 0) + 1);
+          }
+        }
+      }
+    }
+  }
+  if (counts.size === 0) return 'USD';
+  let bestCur = 'USD';
+  let bestCount = -1;
+  let bestRank = Number.POSITIVE_INFINITY;
+  for (const [cur, cnt] of counts) {
+    const idx = (SUPPORTED_CURRENCIES as readonly string[]).indexOf(cur);
+    const rank = idx === -1 ? 999 : idx;
+    if (cnt > bestCount || (cnt === bestCount && (rank < bestRank || (rank === bestRank && cur < bestCur)))) {
+      bestCur = cur;
+      bestCount = cnt;
+      bestRank = rank;
+    }
+  }
+  return bestCur;
+}
+
 export function normalizeCompanyFacts(
   companyFacts: RawSecCompanyFacts,
   options: NormalizeFactsOptions = {},
 ): {
+  currency: string;
   annual: NormalizedFinancialPeriod[];
   quarterly: NormalizedFinancialPeriod[];
   ttm: Partial<Record<CanonicalMetric, number>>;
 } {
+  if (
+    !companyFacts ||
+    typeof companyFacts !== 'object' ||
+    Array.isArray(companyFacts) ||
+    !companyFacts.facts ||
+    typeof companyFacts.facts !== 'object' ||
+    Array.isArray(companyFacts.facts)
+  ) {
+    throw new TypeError('Invalid SEC companyfacts payload: expected an object containing a facts record.');
+  }
+
   const asOf = options.asOfDate;
-  const namespaces = [
-    companyFacts.facts['us-gaap'],
-    companyFacts.facts['ifrs-full'],
-    companyFacts.facts.ifrs,
-    companyFacts.facts.dei,
-  ].filter(Boolean) as Record<string, { units: Record<string, RawSecFactItem[]> }>[];
+  if (asOf !== undefined && !isValidIsoDate(asOf)) {
+    throw new Error(`Invalid asOfDate '${asOf}' (expected valid YYYY-MM-DD calendar date).`);
+  }
+
+  const rawFactsObj = companyFacts.facts as Record<string, unknown>;
+  const namespaces = [rawFactsObj['us-gaap'], rawFactsObj['ifrs-full'], rawFactsObj['ifrs'], rawFactsObj['dei']].filter(
+    (ns): ns is Record<string, { units?: Record<string, RawSecFactItem[]> }> =>
+      Boolean(ns && typeof ns === 'object' && !Array.isArray(ns)),
+  );
+
+  const pinnedCurrency = options.currency
+    ? options.currency.trim().toUpperCase()
+    : detectDominantCurrency(namespaces, asOf);
+  if (!/^[A-Z]{3}$/.test(pinnedCurrency)) {
+    throw new Error(`Invalid currency code '${options.currency}' (expected 3-letter ISO 4217 currency).`);
+  }
 
   const annualByEnd = new Map<string, NormalizedFinancialPeriod>();
   const quarterlyByEnd = new Map<string, NormalizedFinancialPeriod>();
 
-  // First pass: collect best facts per metric (deferring sharesOutstanding attachment so DEI cover-page dates never create empty ghost periods)
   const collectedByMetric = new Map<
     Exclude<CanonicalMetric, 'freeCashFlow'>,
     {
@@ -244,27 +389,45 @@ export function normalizeCompanyFacts(
     const bestYtdQ2 = new Map<string, CandidateFact>();
     const bestYtdQ3 = new Map<string, CandidateFact>();
 
+    const targetUnitLower =
+      rule.unitKind === 'currency'
+        ? pinnedCurrency.toLowerCase()
+        : rule.unitKind === 'perShare'
+          ? `${pinnedCurrency.toLowerCase()}/shares`
+          : 'shares';
+
     for (let tagIdx = 0; tagIdx < rule.tags.length; tagIdx++) {
       const tag = rule.tags[tagIdx]!;
       for (const ns of namespaces) {
         const concept = ns[tag];
-        if (!concept?.units) continue;
-        for (const u of rule.units) {
-          const items = concept.units[u];
-          if (!items) continue;
+        if (!concept || typeof concept !== 'object' || !concept.units || typeof concept.units !== 'object') continue;
+        for (const [unitKey, items] of Object.entries(concept.units)) {
+          if (unitKey.toLowerCase() !== targetUnitLower) continue;
+          if (!Array.isArray(items)) continue;
           for (const item of items) {
+            if (!item || typeof item !== 'object') continue;
             if (!ALLOWED_FORMS.has(item.form)) continue;
             if (typeof item.val !== 'number' || !Number.isFinite(item.val)) continue;
+            if (!isValidIsoDate(item.end) || !isValidIsoDate(item.filed)) continue;
             if (asOf && item.filed > asOf) continue;
 
+            const isAmendment = item.form.endsWith('/A');
+            const baseCand: CandidateFact = {
+              priority: tagIdx,
+              tag,
+              unit: pinnedCurrency,
+              filed: item.filed,
+              isAmendment,
+              item,
+            };
+
             if (rule.kind === 'duration') {
-              if (!item.start) continue;
+              if (!isValidIsoDate(item.start)) continue;
               const days = daysBetween(item.start, item.end);
-              if (!Number.isFinite(days)) continue;
+              if (!Number.isFinite(days) || days < 0) continue;
               if (days >= 345 && days <= 385) {
-                const prev = bestAnnual.get(item.end);
-                if (!prev || tagIdx < prev.priority || (tagIdx === prev.priority && item.filed >= prev.filed)) {
-                  bestAnnual.set(item.end, { priority: tagIdx, filed: item.filed, item });
+                if (isBetterCandidate(baseCand, bestAnnual.get(item.end))) {
+                  bestAnnual.set(item.end, baseCand);
                 }
                 if (metricName !== 'sharesOutstanding') allAnnualEndDates.add(item.end);
               } else if (days >= 75 && days <= 105) {
@@ -274,39 +437,38 @@ export function normalizeCompanyFacts(
                     : ANNUAL_FORMS.has(item.form)
                       ? 'Q4'
                       : 'Q1';
-                const prev = bestQuarterly.get(item.end);
-                if (!prev || tagIdx < prev.priority || (tagIdx === prev.priority && item.filed >= prev.filed)) {
-                  bestQuarterly.set(item.end, { priority: tagIdx, filed: item.filed, fp, item });
+                const qCand: QuarterlyCandidateFact = { ...baseCand, fp };
+                if (isBetterCandidate(qCand, bestQuarterly.get(item.end))) {
+                  bestQuarterly.set(item.end, qCand);
                 }
               } else if (days >= 165 && days <= 205 && item.fp === 'Q2') {
-                const prev = bestYtdQ2.get(item.end);
-                if (!prev || tagIdx < prev.priority || (tagIdx === prev.priority && item.filed >= prev.filed)) {
-                  bestYtdQ2.set(item.end, { priority: tagIdx, filed: item.filed, item });
+                if (isBetterCandidate(baseCand, bestYtdQ2.get(item.end))) {
+                  bestYtdQ2.set(item.end, baseCand);
                 }
               } else if (days >= 255 && days <= 295 && item.fp === 'Q3') {
-                const prev = bestYtdQ3.get(item.end);
-                if (!prev || tagIdx < prev.priority || (tagIdx === prev.priority && item.filed >= prev.filed)) {
-                  bestYtdQ3.set(item.end, { priority: tagIdx, filed: item.filed, item });
+                if (isBetterCandidate(baseCand, bestYtdQ3.get(item.end))) {
+                  bestYtdQ3.set(item.end, baseCand);
                 }
               }
             } else {
               // Instant balance-sheet / share-count metric
               if (ANNUAL_FORMS.has(item.form) || item.fp === 'FY') {
-                const prevA = bestAnnual.get(item.end);
-                if (!prevA || tagIdx < prevA.priority || (tagIdx === prevA.priority && item.filed >= prevA.filed)) {
-                  bestAnnual.set(item.end, { priority: tagIdx, filed: item.filed, item });
+                if (isBetterCandidate(baseCand, bestAnnual.get(item.end))) {
+                  bestAnnual.set(item.end, baseCand);
                 }
-                if (metricName !== 'sharesOutstanding') allAnnualEndDates.add(item.end);
-                const prevQ = bestQuarterly.get(item.end);
-                if (!prevQ || tagIdx < prevQ.priority || (tagIdx === prevQ.priority && item.filed >= prevQ.filed)) {
-                  bestQuarterly.set(item.end, { priority: tagIdx, filed: item.filed, fp: 'Q4', item });
+                if (metricName !== 'sharesOutstanding' && ANNUAL_FORMS.has(item.form)) {
+                  allAnnualEndDates.add(item.end);
+                }
+                const qCand: QuarterlyCandidateFact = { ...baseCand, fp: 'Q4' };
+                if (isBetterCandidate(qCand, bestQuarterly.get(item.end))) {
+                  bestQuarterly.set(item.end, qCand);
                 }
               } else {
                 const fp =
                   item.fp === 'Q1' || item.fp === 'Q2' || item.fp === 'Q3' || item.fp === 'Q4' ? item.fp : 'Q1';
-                const prevQ = bestQuarterly.get(item.end);
-                if (!prevQ || tagIdx < prevQ.priority || (tagIdx === prevQ.priority && item.filed >= prevQ.filed)) {
-                  bestQuarterly.set(item.end, { priority: tagIdx, filed: item.filed, fp, item });
+                const qCand: QuarterlyCandidateFact = { ...baseCand, fp };
+                if (isBetterCandidate(qCand, bestQuarterly.get(item.end))) {
+                  bestQuarterly.set(item.end, qCand);
                 }
               }
             }
@@ -315,72 +477,83 @@ export function normalizeCompanyFacts(
       }
     }
 
-    // Derive standalone Q2 and Q3 from 6M/9M YTD frames when 10-Q only reports cumulative YTD cash flows
-    if (rule.kind === 'duration' && rule.units.some((u) => (CURRENCY_UNITS as readonly string[]).includes(u))) {
-      for (const [q2End, ytd2] of bestYtdQ2) {
+    // Derive standalone Q2 and Q3 from 6M/9M YTD frames when 10-Q only reports cumulative YTD flows
+    if (rule.kind === 'duration' && rule.unitKind === 'currency') {
+      const sortedQ2 = Array.from(bestYtdQ2.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+      for (const [q2End, ytd2] of sortedQ2) {
         if (bestQuarterly.has(q2End) || !ytd2.item.start) continue;
-        for (const [q1End, q1] of bestQuarterly) {
-          if (q1.fp !== 'Q1' || !q1.item.start) continue;
+        const sortedQ = Array.from(bestQuarterly.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+        for (const [q1End, q1] of sortedQ) {
+          if (q1.fp !== 'Q1' || !q1.item.start || q1.tag !== ytd2.tag) continue;
           const startDiff = Math.abs(daysBetween(q1.item.start, ytd2.item.start));
           const endGap = daysBetween(q1End, q2End);
           if (startDiff <= 7 && endGap >= 70 && endGap <= 110) {
-            const derivedVal = Number((ytd2.item.val - q1.item.val).toFixed(4));
+            const derivedVal = round4(ytd2.item.val - q1.item.val);
+            const effectiveFiled = maxDate(ytd2.filed, q1.filed);
             bestQuarterly.set(q2End, {
-              priority: ytd2.priority,
-              filed: ytd2.filed,
+              ...ytd2,
+              filed: effectiveFiled,
               fp: 'Q2',
-              item: { ...ytd2.item, val: derivedVal },
+              item: { ...ytd2.item, val: derivedVal, filed: effectiveFiled },
             });
             break;
           }
         }
       }
 
-      for (const [q3End, ytd3] of bestYtdQ3) {
+      const sortedQ3 = Array.from(bestYtdQ3.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+      for (const [q3End, ytd3] of sortedQ3) {
         if (bestQuarterly.has(q3End) || !ytd3.item.start) continue;
         let matched = false;
-        for (const [q2End, ytd2] of bestYtdQ2) {
-          if (!ytd2.item.start) continue;
+        for (const [q2End, ytd2] of sortedQ2) {
+          if (!ytd2.item.start || ytd2.tag !== ytd3.tag) continue;
           const startDiff = Math.abs(daysBetween(ytd2.item.start, ytd3.item.start));
           const endGap = daysBetween(q2End, q3End);
           if (startDiff <= 7 && endGap >= 70 && endGap <= 110) {
-            const derivedVal = Number((ytd3.item.val - ytd2.item.val).toFixed(4));
+            const derivedVal = round4(ytd3.item.val - ytd2.item.val);
+            const effectiveFiled = maxDate(ytd3.filed, ytd2.filed);
             bestQuarterly.set(q3End, {
-              priority: ytd3.priority,
-              filed: ytd3.filed,
+              ...ytd3,
+              filed: effectiveFiled,
               fp: 'Q3',
-              item: { ...ytd3.item, val: derivedVal },
+              item: { ...ytd3.item, val: derivedVal, filed: effectiveFiled },
             });
             matched = true;
             break;
           }
         }
         if (!matched) {
-          // Fallback: subtract standalone Q1 + Q2 sharing the same fiscal year start
           let q1Candidate: QuarterlyCandidateFact | undefined;
           let q2Candidate: QuarterlyCandidateFact | undefined;
-          for (const [, q] of bestQuarterly) {
-            if (q.fp === 'Q1' && q.item.start && Math.abs(daysBetween(q.item.start, ytd3.item.start)) <= 7) {
+          const sortedQ = Array.from(bestQuarterly.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+          for (const [, q] of sortedQ) {
+            if (
+              q.fp === 'Q1' &&
+              q.tag === ytd3.tag &&
+              q.item.start &&
+              Math.abs(daysBetween(q.item.start, ytd3.item.start)) <= 7
+            ) {
               q1Candidate = q;
             }
           }
           if (q1Candidate) {
-            for (const [candEnd, q] of bestQuarterly) {
+            for (const [candEnd, q] of sortedQ) {
               const g1 = daysBetween(q1Candidate.item.end, candEnd);
               const g2 = daysBetween(candEnd, q3End);
-              if (q.fp === 'Q2' && g1 >= 70 && g1 <= 110 && g2 >= 70 && g2 <= 110) {
+              if (q.fp === 'Q2' && q.tag === ytd3.tag && g1 >= 70 && g1 <= 110 && g2 >= 70 && g2 <= 110) {
                 q2Candidate = q;
                 break;
               }
             }
           }
           if (q1Candidate && q2Candidate) {
-            const derivedVal = Number((ytd3.item.val - (q1Candidate.item.val + q2Candidate.item.val)).toFixed(4));
+            const derivedVal = round4(ytd3.item.val - (q1Candidate.item.val + q2Candidate.item.val));
+            const effectiveFiled = maxDate(ytd3.filed, q1Candidate.filed, q2Candidate.filed);
             bestQuarterly.set(q3End, {
-              priority: ytd3.priority,
-              filed: ytd3.filed,
+              ...ytd3,
+              filed: effectiveFiled,
               fp: 'Q3',
-              item: { ...ytd3.item, val: derivedVal },
+              item: { ...ytd3.item, val: derivedVal, filed: effectiveFiled },
             });
           }
         }
@@ -390,7 +563,14 @@ export function normalizeCompanyFacts(
     collectedByMetric.set(metricName, { rule, bestAnnual, bestQuarterly, bestYtdQ2, bestYtdQ3 });
   }
 
-  // Build sorted annual fiscal-year anchors across all metrics so non-Dec-31 and subsequent-FY quarters never collide
+  // Fallback annual anchors from FY instant rows only if no annual form / annual duration existed
+  if (allAnnualEndDates.size === 0) {
+    for (const [metricName, bundle] of collectedByMetric) {
+      if (metricName === 'sharesOutstanding') continue;
+      for (const end of bundle.bestAnnual.keys()) allAnnualEndDates.add(end);
+    }
+  }
+
   const annualAnchors = Array.from(allAnnualEndDates)
     .sort((a, b) => a.localeCompare(b))
     .map((fyEnd) => ({ fyEnd, fy: inferAnnualFiscalYear(fyEnd) }));
@@ -399,7 +579,6 @@ export function normalizeCompanyFacts(
   const resolveQuarterContext = (qEnd: string, item: RawSecFactItem): { fy: number; matchedFyEnd: string | null } => {
     for (const anchor of annualAnchors) {
       const diff = daysBetween(qEnd, anchor.fyEnd);
-      // Q1..Q4 end dates fall 0..315 days prior to their fiscal year-end (prior FY end is 363..371 days prior)
       if (diff >= 0 && diff <= 315) {
         return { fy: anchor.fy, matchedFyEnd: anchor.fyEnd };
       }
@@ -424,19 +603,24 @@ export function normalizeCompanyFacts(
     return { fy: inferAnnualFiscalYear(qEnd), matchedFyEnd: null };
   };
 
-  // Track fiscal year quarterly durations keyed strictly by fyEnd so subsequent-FY quarters never overwrite prior FY Q1..Q3
+  interface TrackedFlowSlot {
+    val: number;
+    filed: string;
+    tag: string;
+    start?: string;
+  }
+
   const fyFlowTracker = new Map<
     string,
     {
       fy: number;
       fyEnd: string;
-      fyStart?: string;
       fyFiled: string;
-      FY: Partial<Record<CanonicalMetric, number>>;
-      YTD_Q3: Partial<Record<CanonicalMetric, number>>;
-      Q1: Partial<Record<CanonicalMetric, number>>;
-      Q2: Partial<Record<CanonicalMetric, number>>;
-      Q3: Partial<Record<CanonicalMetric, number>>;
+      FY: Partial<Record<CanonicalMetric, TrackedFlowSlot>>;
+      YTD_Q3: Partial<Record<CanonicalMetric, TrackedFlowSlot>>;
+      Q1: Partial<Record<CanonicalMetric, TrackedFlowSlot>>;
+      Q2: Partial<Record<CanonicalMetric, TrackedFlowSlot>>;
+      Q3: Partial<Record<CanonicalMetric, TrackedFlowSlot>>;
     }
   >();
 
@@ -453,7 +637,6 @@ export function normalizeCompanyFacts(
       map.set(end, p);
     } else {
       if (filed > p.filedDate) p.filedDate = filed;
-      // Upgrade comparative balance-sheet quarter labels when end date is an authoritative FY/Q4 boundary
       if (fp === 'Q4' && p.fiscalPeriod !== 'Q4') p.fiscalPeriod = 'Q4';
       if (fy !== null && (p.fiscalYear === null || fp === 'Q4')) p.fiscalYear = fy;
     }
@@ -475,8 +658,12 @@ export function normalizeCompanyFacts(
           fyFlowTracker.set(end, tr);
         }
         if (entry.filed > tr.fyFiled) tr.fyFiled = entry.filed;
-        if (entry.item.start) tr.fyStart = entry.item.start;
-        tr.FY[metricName] = entry.item.val;
+        tr.FY[metricName] = {
+          val: entry.item.val,
+          filed: entry.filed,
+          tag: entry.tag,
+          ...(entry.item.start ? { start: entry.item.start } : {}),
+        };
       }
     }
 
@@ -485,8 +672,19 @@ export function normalizeCompanyFacts(
         const ctx = resolveQuarterContext(q3End, ytd3.item);
         if (ctx.matchedFyEnd) {
           const tr = fyFlowTracker.get(ctx.matchedFyEnd);
-          if (tr && (!tr.fyStart || !ytd3.item.start || Math.abs(daysBetween(tr.fyStart, ytd3.item.start)) <= 7)) {
-            tr.YTD_Q3[metricName] = ytd3.item.val;
+          const fySlot = tr?.FY[metricName];
+          if (
+            tr &&
+            fySlot &&
+            fySlot.tag === ytd3.tag &&
+            (!fySlot.start || !ytd3.item.start || Math.abs(daysBetween(fySlot.start, ytd3.item.start)) <= 7)
+          ) {
+            tr.YTD_Q3[metricName] = {
+              val: ytd3.item.val,
+              filed: ytd3.filed,
+              tag: ytd3.tag,
+              ...(ytd3.item.start ? { start: ytd3.item.start } : {}),
+            };
           }
         }
       }
@@ -499,8 +697,23 @@ export function normalizeCompanyFacts(
       p.metrics[metricName] = entry.item.val;
       if (rule.kind === 'duration' && ctx.matchedFyEnd && effectiveFp !== 'Q4') {
         const tr = fyFlowTracker.get(ctx.matchedFyEnd);
-        if (tr) {
-          tr[effectiveFp][metricName] = entry.item.val;
+        const fySlot = tr?.FY[metricName];
+        if (tr && fySlot && fySlot.tag === entry.tag) {
+          // For Q1, also verify its start date aligns with the annual FY start date (rejects stub transition quarters)
+          if (
+            effectiveFp === 'Q1' &&
+            fySlot.start &&
+            entry.item.start &&
+            Math.abs(daysBetween(fySlot.start, entry.item.start)) > 7
+          ) {
+            continue;
+          }
+          tr[effectiveFp][metricName] = {
+            val: entry.item.val,
+            filed: entry.filed,
+            tag: entry.tag,
+            ...(entry.item.start ? { start: entry.item.start } : {}),
+          };
         }
       }
     }
@@ -508,24 +721,28 @@ export function normalizeCompanyFacts(
 
   // Synthesize standalone Q4 duration metrics when 10-K only reported full-year FY flows
   const flowMetrics = (Object.entries(CONCEPT_WATERFALL) as [Exclude<CanonicalMetric, 'freeCashFlow'>, ConceptRule][])
-    .filter(([, r]) => r.kind === 'duration' && r.units.some((u) => (CURRENCY_UNITS as readonly string[]).includes(u)))
+    .filter(([, r]) => r.kind === 'duration' && r.unitKind === 'currency')
     .map(([m]) => m);
 
   for (const [, tr] of fyFlowTracker) {
     const q4Period = getOrCreatePeriod(quarterlyByEnd, tr.fyEnd, 'Q4', tr.fy, tr.fyFiled);
     for (const m of flowMetrics) {
       if (q4Period.metrics[m] === undefined) {
-        const fyVal = tr.FY[m];
-        const q1Val = tr.Q1[m];
-        const q2Val = tr.Q2[m];
-        const q3Val = tr.Q3[m];
-        const ytd3Val = tr.YTD_Q3[m];
-        if (fyVal !== undefined && q1Val !== undefined && q2Val !== undefined && q3Val !== undefined) {
-          q4Period.metrics[m] = Number((fyVal - (q1Val + q2Val + q3Val)).toFixed(4));
+        const fySlot = tr.FY[m];
+        const q1Slot = tr.Q1[m];
+        const q2Slot = tr.Q2[m];
+        const q3Slot = tr.Q3[m];
+        const ytd3Slot = tr.YTD_Q3[m];
+        if (fySlot && q1Slot && q2Slot && q3Slot) {
+          q4Period.metrics[m] = round4(fySlot.val - (q1Slot.val + q2Slot.val + q3Slot.val));
           q4Period.isDerivedQ4 = true;
-        } else if (fyVal !== undefined && ytd3Val !== undefined) {
-          q4Period.metrics[m] = Number((fyVal - ytd3Val).toFixed(4));
+          const maxFiled = maxDate(q4Period.filedDate, fySlot.filed, q1Slot.filed, q2Slot.filed, q3Slot.filed);
+          q4Period.filedDate = maxFiled;
+        } else if (fySlot && ytd3Slot) {
+          q4Period.metrics[m] = round4(fySlot.val - ytd3Slot.val);
           q4Period.isDerivedQ4 = true;
+          const maxFiled = maxDate(q4Period.filedDate, fySlot.filed, ytd3Slot.filed);
+          q4Period.filedDate = maxFiled;
         }
       }
     }
@@ -550,16 +767,16 @@ export function normalizeCompanyFacts(
         map: Map<string, NormalizedFinancialPeriod>,
         candidates: Map<string, CandidateFact>,
       ): void => {
-        // Exact periodEnd matches first
-        for (const [end, entry] of candidates) {
+        const sortedCandidates = Array.from(candidates.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+        for (const [end, entry] of sortedCandidates) {
           const exact = map.get(end);
           if (exact) {
             exact.metrics.sharesOutstanding = entry.item.val;
+            if (entry.filed > exact.filedDate) exact.filedDate = entry.filed;
           }
         }
-        // Fallback: snap DEI cover-page share count (reported 1..50 days after periodEnd) to nearest preceding period lacking sharesOutstanding
         const periods = Array.from(map.values()).sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
-        for (const [end, entry] of candidates) {
+        for (const [end, entry] of sortedCandidates) {
           if (map.has(end)) continue;
           let bestTarget: NormalizedFinancialPeriod | null = null;
           let bestLag = Number.POSITIVE_INFINITY;
@@ -572,6 +789,7 @@ export function normalizeCompanyFacts(
           }
           if (bestTarget && bestTarget.metrics.sharesOutstanding === undefined) {
             bestTarget.metrics.sharesOutstanding = entry.item.val;
+            if (entry.filed > bestTarget.filedDate) bestTarget.filedDate = entry.filed;
           }
         }
       };
@@ -582,10 +800,10 @@ export function normalizeCompanyFacts(
 
   const finalizeDerivedMetrics = (p: NormalizedFinancialPeriod): void => {
     if (p.metrics.grossProfit === undefined && p.metrics.revenue !== undefined && p.metrics.costOfRevenue !== undefined) {
-      p.metrics.grossProfit = p.metrics.revenue - p.metrics.costOfRevenue;
+      p.metrics.grossProfit = round4(p.metrics.revenue - p.metrics.costOfRevenue);
     }
     if (p.metrics.operatingCashFlow !== undefined && p.metrics.capex !== undefined) {
-      p.metrics.freeCashFlow = p.metrics.operatingCashFlow - Math.abs(p.metrics.capex);
+      p.metrics.freeCashFlow = round4(p.metrics.operatingCashFlow - Math.abs(p.metrics.capex));
     }
   };
 
@@ -594,11 +812,13 @@ export function normalizeCompanyFacts(
   annual.forEach(finalizeDerivedMetrics);
   quarterly.forEach(finalizeDerivedMetrics);
 
-  // Compute TTM from latest 4 consecutive quarters (flow sum + latest quarter instant snapshot)
+  // Compute TTM from latest 4 consecutive distinct fiscal quarters (flow sum + latest quarter instant snapshot)
   const ttm: Partial<Record<CanonicalMetric, number>> = {};
   const last4Candidate = quarterly.slice(-4);
+  const distinctFps = new Set(last4Candidate.map((q) => q.fiscalPeriod));
   const isConsecutive4 =
     last4Candidate.length === 4 &&
+    distinctFps.size === 4 &&
     [0, 1, 2].every((idx) => {
       const gap = daysBetween(last4Candidate[idx]!.periodEnd, last4Candidate[idx + 1]!.periodEnd);
       return gap >= 60 && gap <= 125;
@@ -615,22 +835,22 @@ export function normalizeCompanyFacts(
       } else {
         const vals = last4.map((q) => q.metrics[m]);
         if (vals.every((v): v is number => v !== undefined)) {
-          ttm[m] = Number(vals.reduce((a, b) => a + b, 0).toFixed(4));
+          ttm[m] = round4(vals.reduce((a, b) => a + b, 0));
         }
       }
     }
     if (ttm.operatingCashFlow !== undefined && ttm.capex !== undefined) {
-      ttm.freeCashFlow = ttm.operatingCashFlow - Math.abs(ttm.capex);
+      ttm.freeCashFlow = round4(ttm.operatingCashFlow - Math.abs(ttm.capex));
     }
     if (ttm.grossProfit === undefined && ttm.revenue !== undefined && ttm.costOfRevenue !== undefined) {
-      ttm.grossProfit = ttm.revenue - ttm.costOfRevenue;
+      ttm.grossProfit = round4(ttm.revenue - ttm.costOfRevenue);
     }
   }
 
-  return { annual, quarterly, ttm };
+  return { currency: pinnedCurrency, annual, quarterly, ttm };
 }
 
-function fmtMoney(v: number | undefined): string {
+export function fmtMoney(v: number | undefined): string {
   if (v === undefined || !Number.isFinite(v)) return '—';
   const abs = Math.abs(v);
   if (abs >= 1e9) return `${(v / 1e9).toFixed(2)}B`;

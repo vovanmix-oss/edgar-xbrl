@@ -1,15 +1,16 @@
 # edgar-xbrl
 
-> Zero-dependency TypeScript SEC EDGAR XBRL facts normalizer, deterministic Q4/TTM derivation engine, and Form 4 / 13F / Inline XBRL XML parser.
+> Zero-dependency TypeScript SEC EDGAR XBRL facts normalizer, deterministic Q2/Q3/Q4/TTM derivation engine, and Form 4 / 13F-HR / Inline XBRL parser (`Node.js >= 18.18.0`, Bun, Deno, Cloudflare Workers).
 
-## Primary Exports
-- `EdgarClient`, `formatCik`, `validateSecUserAgent`, `TokenBucketLimiter`: SEC Fair Access compliant client (<= 10 req/s, mandatory User-Agent validation).
-- `normalizeCompanyFacts(rawFacts)`: Normalizes `companyfacts.json` (10-K, 10-K/A, 10-Q, 10-Q/A, 20-F, 20-F/A, 40-F, 40-F/A) into annual, quarterly (with derived Q4 = FY - Q1..Q3), and TTM metrics.
-- `extractInlineXbrlFacts(html)`: Parses `<ix:nonFraction>` with `scale`, `sign`, accounting parentheses, and `xsi:nil`.
-- `parseForm4Xml(xml)`: Parses SEC Form 4 insider transactions (non-derivative and derivative).
-- `parse13FInfoTableXml(xml, { valueInThousands })`: Parses SEC Form 13F-HR institutional holdings (default exact USD for post-2023 filings).
+## Primary Exports (`import { ... } from 'edgar-xbrl'`)
+- `EdgarClient`, `formatCik`, `validateSecUserAgent`, `TokenBucketLimiter`: SEC Fair Access compliant client (`0 < maxRequestsPerSecond <= 10`, mandatory User-Agent validation, capped `Retry-After`, optional `AbortSignal`).
+- `normalizeCompanyFacts(rawFacts, options?)`: Normalizes `companyfacts.json` (`10-K`, `10-K/A`, `10-Q`, `10-Q/A`, `20-F`, `20-F/A`, `40-F`, `40-F/A`) with `{ asOfDate?, currency? }` into `{ currency, annual, quarterly, ttm }` across 18 canonical metrics. Pins one reporting currency, enforces array-order-invariant restatement precedence, and derives standalone Q2/Q3 from 6M/9M YTD frames and Q4 from FY minus Q1..Q3.
+- `renderPeriodsTable(entityName, periods)`, `fmtMoney(val)`, `isValidIsoDate(val)`, `SUPPORTED_CURRENCIES`: Formatting and validation helpers.
+- `extractInlineXbrlFacts(html)`, `decodeEntities(str)`: Linear-time `<ix:nonFraction>` extractor handling `scale`, `sign`, accounting parentheses, `ixt:numcommadecimal` / `numdashzero`, `xsi:nil`, and XXE `<!ENTITY` rejection.
+- `parseForm4Xml(xml)`: Parses SEC Form 4 insider transactions (non-derivative & derivative, plus single and multi-owner `reportingOwners`).
+- `parse13FInfoTableXml(xml, { valueInThousands? })`: Parses SEC Form 13F-HR institutional holdings (defaults to exact USD for post-2023 filings; pass `valueInThousands: true` for pre-2023 filings).
 
 ## CLI
-- `edgar-xbrl --facts <companyfacts.json> [--periods 6] [--json]`
-- `edgar-xbrl <TICKER|CIK> [--periods 6] [--ua "App contact@domain.com"] [--json]`
-- Exit codes: `0` success, `2` usage/input/network error.
+- `npx edgar-xbrl --facts <companyfacts.json> [--periods 6] [--as-of YYYY-MM-DD] [--currency USD] [--json]`
+- `npx edgar-xbrl <TICKER|CIK> --ua "App contact@domain.com" [--periods 6] [--as-of YYYY-MM-DD] [--currency USD] [--json]` (or set `SEC_USER_AGENT`)
+- Exit codes: `0` success, `2` usage/input/network error (structured JSON on stdout when `--json` is passed).

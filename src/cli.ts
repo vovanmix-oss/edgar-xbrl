@@ -4,106 +4,164 @@ import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EdgarClient } from './client.js';
-import { normalizeCompanyFacts, renderPeriodsTable, type NormalizedFinancialPeriod, type RawSecCompanyFacts } from './xbrl-facts.js';
+import {
+  fmtMoney,
+  normalizeCompanyFacts,
+  renderPeriodsTable,
+  type RawSecCompanyFacts,
+} from './xbrl-facts.js';
 export { renderPeriodsTable };
 
 const HELP = `edgar-xbrl — Zero-dependency SEC EDGAR XBRL & Q4/TTM financial statement CLI
 
 Usage:
-  edgar-xbrl <TICKER|CIK> [--periods 6] [--ua "AppName contact@domain.com"] [--json]
-  edgar-xbrl --facts <companyfacts.json> [--periods 6] [--json]
+  edgar-xbrl <TICKER|CIK> --ua "AppName contact@domain.com" [--periods 6] [--as-of YYYY-MM-DD] [--currency USD] [--json]
+  edgar-xbrl --facts <companyfacts.json> [--periods 6] [--as-of YYYY-MM-DD] [--currency USD] [--json]
+
+Environment:
+  SEC_USER_AGENT   Default SEC Fair-Access User-Agent when --ua is omitted on live network queries
+
+Exit codes:
+  0  Success
+  2  CLI usage, malformed companyfacts payload, file, or network error
 `;
 
-function fmtMoney(v: number | undefined): string {
-  if (v === undefined || !Number.isFinite(v)) return '—';
-  const abs = Math.abs(v);
-  if (abs >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
-  if (abs >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
-  if (abs >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
-  return v.toFixed(2);
+export interface CliIo {
+  stdout: (chunk: string) => void;
+  stderr: (chunk: string) => void;
+  fetchImpl?: typeof globalThis.fetch;
+  env?: Record<string, string | undefined>;
 }
 
+const defaultIo: CliIo = {
+  stdout: (s) => {
+    process.stdout.write(s);
+  },
+  stderr: (s) => {
+    process.stderr.write(s);
+  },
+};
 
-function writeCliError(message: string, asJson: boolean): number {
+function writeCliError(io: CliIo, message: string, asJson: boolean): number {
   if (asJson) {
-    process.stderr.write(JSON.stringify({ ok: false, error: message }) + '\n');
+    io.stdout(JSON.stringify({ ok: false, error: message, exitCode: 2 }) + '\n');
   } else {
-    process.stderr.write(`edgar-xbrl error: ${message}\n`);
+    io.stderr(`edgar-xbrl error: ${message}\n`);
   }
   return 2;
 }
 
-export async function runCli(argv: readonly string[]): Promise<number> {
+export async function runCli(argv: readonly string[], io: CliIo = defaultIo): Promise<number> {
+  const asJson = argv.includes('--json');
   if (argv.length === 0 || argv.includes('-h') || argv.includes('--help')) {
-    process.stdout.write(HELP);
+    if (asJson && (argv.includes('-h') || argv.includes('--help'))) {
+      io.stdout(JSON.stringify({ ok: true, usage: HELP.trim() }) + '\n');
+      return 0;
+    }
+    io.stdout(HELP);
     return 0;
   }
 
   let tickerOrCik: string | undefined;
   let factsPath: string | undefined;
   let limit = 6;
-  let asJson = argv.includes('--json');
-  let ua = process.env['SEC_USER_AGENT'] ?? 'edgar-xbrl-cli oss-audit@vovanmix.dev';
+  let asOfDate: string | undefined;
+  let currency: string | undefined;
+  const env = io.env ?? process.env;
+  let ua = env['SEC_USER_AGENT'];
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === '--facts') {
       const next = argv[++i];
-      if (!next || next.startsWith('-')) return writeCliError('--facts requires a file path', asJson);
+      if (!next || next.startsWith('-')) return writeCliError(io, '--facts requires a file path', asJson);
       factsPath = next;
     } else if (a === '--periods') {
       const next = argv[++i];
       const parsed = next !== undefined ? Number(next) : NaN;
       if (!Number.isInteger(parsed) || parsed < 1) {
-        return writeCliError('--periods requires a positive integer', asJson);
+        return writeCliError(io, '--periods requires a positive integer', asJson);
       }
       limit = parsed;
+    } else if (a === '--as-of') {
+      const next = argv[++i];
+      if (!next || next.startsWith('-')) return writeCliError(io, '--as-of requires YYYY-MM-DD', asJson);
+      asOfDate = next;
+    } else if (a === '--currency') {
+      const next = argv[++i];
+      if (!next || next.startsWith('-')) return writeCliError(io, '--currency requires a 3-letter ISO code', asJson);
+      currency = next;
     } else if (a === '--ua') {
       const next = argv[++i];
-      if (!next || next.startsWith('-')) return writeCliError('--ua requires a User-Agent string', asJson);
+      if (!next || next.startsWith('-')) return writeCliError(io, '--ua requires a User-Agent string', asJson);
       ua = next;
     } else if (a === '--json') {
-      asJson = true;
+      continue;
     } else if (a.startsWith('-')) {
-      return writeCliError(`unknown option '${a}'`, asJson);
+      return writeCliError(io, `unknown option '${a}'`, asJson);
     } else if (!tickerOrCik) {
       tickerOrCik = a;
     } else {
-      return writeCliError(`unexpected positional argument '${a}'`, asJson);
+      return writeCliError(io, `unexpected positional argument '${a}'`, asJson);
     }
   }
 
-  let rawFacts: RawSecCompanyFacts;
   try {
+    let rawFacts: RawSecCompanyFacts;
     if (factsPath) {
       rawFacts = JSON.parse(await readFile(factsPath, 'utf8')) as RawSecCompanyFacts;
     } else if (tickerOrCik) {
-      const client = new EdgarClient({ userAgent: ua });
+      if (!ua || !ua.trim()) {
+        return writeCliError(
+          io,
+          'live SEC EDGAR queries require --ua "AppName contact@domain.com" or SEC_USER_AGENT',
+          asJson,
+        );
+      }
+      const client = new EdgarClient({
+        userAgent: ua,
+        ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
+      });
       rawFacts = (await client.getCompanyFacts(tickerOrCik)) as RawSecCompanyFacts;
     } else {
-      return writeCliError('specify <TICKER|CIK> or --facts <companyfacts.json>', asJson);
+      return writeCliError(io, 'specify <TICKER|CIK> or --facts <companyfacts.json>', asJson);
     }
+
+    const normalized = normalizeCompanyFacts(rawFacts, {
+      ...(asOfDate !== undefined ? { asOfDate } : {}),
+      ...(currency !== undefined ? { currency } : {}),
+    });
+    const pool = normalized.quarterly.length > 0 ? normalized.quarterly : normalized.annual;
+    const recent = pool.slice(-limit);
+    if (asJson) {
+      io.stdout(
+        JSON.stringify(
+          {
+            ok: true,
+            entityName: rawFacts.entityName ?? null,
+            currency: normalized.currency,
+            periods: recent,
+            ttm: normalized.ttm,
+          },
+          null,
+          2,
+        ) + '\n',
+      );
+    } else {
+      let out = renderPeriodsTable(rawFacts.entityName || tickerOrCik || 'Entity', recent);
+      if (normalized.ttm.revenue !== undefined || normalized.ttm.netIncome !== undefined) {
+        out += `TTM          | TTM     | Trailing   | ${fmtMoney(normalized.ttm.revenue).padStart(10)} | ${fmtMoney(normalized.ttm.operatingIncome).padStart(10)} | ${fmtMoney(normalized.ttm.netIncome).padStart(10)} | ${fmtMoney(normalized.ttm.freeCashFlow).padStart(10)} | ${(normalized.ttm.epsDiluted !== undefined ? normalized.ttm.epsDiluted.toFixed(2) : '—').padStart(7)}\n`;
+      }
+      io.stdout(out);
+    }
+    return 0;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return writeCliError(msg, asJson);
+    return writeCliError(io, msg, asJson);
   }
-
-  const normalized = normalizeCompanyFacts(rawFacts);
-  const pool = normalized.quarterly.length > 0 ? normalized.quarterly : normalized.annual;
-  const recent = pool.slice(-limit);
-  if (asJson) {
-    process.stdout.write(JSON.stringify({ entityName: rawFacts.entityName, periods: recent, ttm: normalized.ttm }, null, 2) + '\n');
-  } else {
-    let out = renderPeriodsTable(rawFacts.entityName || tickerOrCik || 'Entity', recent);
-    if (normalized.ttm.revenue !== undefined || normalized.ttm.netIncome !== undefined) {
-      out += `TTM          | TTM     | Trailing   | ${fmtMoney(normalized.ttm.revenue).padStart(10)} | ${fmtMoney(normalized.ttm.operatingIncome).padStart(10)} | ${fmtMoney(normalized.ttm.netIncome).padStart(10)} | ${fmtMoney(normalized.ttm.freeCashFlow).padStart(10)} | ${(normalized.ttm.epsDiluted !== undefined ? normalized.ttm.epsDiluted.toFixed(2) : '—').padStart(7)}\n`;
-    }
-    process.stdout.write(out);
-  }
-  return 0;
 }
 
-function isDirect(metaUrl: string, argv1: string | undefined): boolean {
+export function isDirect(metaUrl: string, argv1: string | undefined): boolean {
   if (!argv1) return false;
   try {
     return realpathSync(fileURLToPath(metaUrl)) === realpathSync(resolve(argv1));
@@ -112,6 +170,7 @@ function isDirect(metaUrl: string, argv1: string | undefined): boolean {
   }
 }
 
+/* v8 ignore next 5 */
 if (isDirect(import.meta.url, process.argv[1])) {
   runCli(process.argv.slice(2)).then((c) => {
     process.exitCode = c;

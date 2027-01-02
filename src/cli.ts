@@ -4,6 +4,7 @@ import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EdgarClient } from './client.js';
+import type { StockSplitEvent } from './linkbase-provenance.js';
 import {
   fmtMoney,
   normalizeCompanyFacts,
@@ -12,18 +13,18 @@ import {
 } from './xbrl-facts.js';
 export { renderPeriodsTable };
 
-const HELP = `edgar-xbrl — Zero-dependency SEC EDGAR XBRL & Q4/TTM financial statement CLI
+const HELP = `edgar-xbrl — Zero-dependency SEC EDGAR XBRL, Calculation Linkbase & Q4/TTM CLI
 
 Usage:
-  edgar-xbrl <TICKER|CIK> --ua "AppName contact@domain.com" [--periods 6] [--as-of YYYY-MM-DD] [--currency USD] [--json]
-  edgar-xbrl --facts <companyfacts.json> [--periods 6] [--as-of YYYY-MM-DD] [--currency USD] [--json]
+  edgar-xbrl <TICKER|CIK> --ua "AppName contact@domain.com" [--periods 6] [--as-of YYYY-MM-DD] [--currency USD] [--cal <file_cal.xml>] [--splits auto|<splits.json>] [--json]
+  edgar-xbrl --facts <companyfacts.json> [--periods 6] [--as-of YYYY-MM-DD] [--currency USD] [--cal <file_cal.xml>] [--splits auto|<splits.json>] [--json]
 
 Environment:
   SEC_USER_AGENT   Default SEC Fair-Access User-Agent when --ua is omitted on live network queries
 
 Exit codes:
   0  Success
-  2  CLI usage, malformed companyfacts payload, file, or network error
+  2  CLI usage, malformed companyfacts/linkbase/splits payload, file, or network error
 `;
 
 export interface CliIo {
@@ -67,6 +68,8 @@ export async function runCli(argv: readonly string[], io: CliIo = defaultIo): Pr
   let limit = 6;
   let asOfDate: string | undefined;
   let currency: string | undefined;
+  const calPaths: string[] = [];
+  let splitsArg: string | undefined;
   const env = io.env ?? process.env;
   let ua = env['SEC_USER_AGENT'];
 
@@ -76,6 +79,14 @@ export async function runCli(argv: readonly string[], io: CliIo = defaultIo): Pr
       const next = argv[++i];
       if (!next || next.startsWith('-')) return writeCliError(io, '--facts requires a file path', asJson);
       factsPath = next;
+    } else if (a === '--cal') {
+      const next = argv[++i];
+      if (!next || next.startsWith('-')) return writeCliError(io, '--cal requires a calculation linkbase XML path', asJson);
+      calPaths.push(next);
+    } else if (a === '--splits') {
+      const next = argv[++i];
+      if (!next || next.startsWith('-')) return writeCliError(io, '--splits requires "auto" or a JSON file path', asJson);
+      splitsArg = next;
     } else if (a === '--periods') {
       const next = argv[++i];
       const parsed = next !== undefined ? Number(next) : NaN;
@@ -127,9 +138,25 @@ export async function runCli(argv: readonly string[], io: CliIo = defaultIo): Pr
       return writeCliError(io, 'specify <TICKER|CIK> or --facts <companyfacts.json>', asJson);
     }
 
+    const calXmls = await Promise.all(calPaths.map((p) => readFile(p, 'utf8')));
+    let splitsOpt: 'auto' | readonly StockSplitEvent[] | undefined;
+    if (splitsArg !== undefined) {
+      if (splitsArg === 'auto') {
+        splitsOpt = 'auto';
+      } else {
+        const parsedSplits = JSON.parse(await readFile(splitsArg, 'utf8')) as unknown;
+        if (!Array.isArray(parsedSplits)) {
+          return writeCliError(io, '--splits JSON file must contain an array of { effectiveDate, ratio }', asJson);
+        }
+        splitsOpt = parsedSplits as StockSplitEvent[];
+      }
+    }
+
     const normalized = normalizeCompanyFacts(rawFacts, {
       ...(asOfDate !== undefined ? { asOfDate } : {}),
       ...(currency !== undefined ? { currency } : {}),
+      ...(calXmls.length > 0 ? { calculationLinkbases: calXmls } : {}),
+      ...(splitsOpt !== undefined ? { splits: splitsOpt } : {}),
     });
     const pool = normalized.quarterly.length > 0 ? normalized.quarterly : normalized.annual;
     const recent = pool.slice(-limit);
@@ -142,6 +169,7 @@ export async function runCli(argv: readonly string[], io: CliIo = defaultIo): Pr
             currency: normalized.currency,
             periods: recent,
             ttm: normalized.ttm,
+            ttmProvenance: normalized.ttmProvenance ?? {},
           },
           null,
           2,
